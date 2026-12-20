@@ -29,4 +29,20 @@
         android:text="Остановить"
         android:textSize="18sp" />
 
+    <Button
+        android:id="@+id/addCommandButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:text="Добавить свою команду"
+        android:textSize="18sp" />
+
+    <Button
+        android:id="@+id/listCommandsButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:text="Список голосовых команд"
+        android:textSize="18sp" />
+
 </LinearLayout>

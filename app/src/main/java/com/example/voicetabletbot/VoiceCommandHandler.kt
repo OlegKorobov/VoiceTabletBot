@@ -4,80 +4,110 @@ import android.content.Context
 import android.content.Intent
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
-import android.net.Uri
+import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
+import android.provider.AlarmClock
+import android.provider.ContactsContract
 
 class VoiceCommandHandler(private val context: Context) {
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-    private var flashlightOn = false
 
     fun handle(text: String) {
-        val lower = text.lowercase().trim()
-        Log.d("VoiceBot", "Обработка: $lower")
+        val normalized = normalizeCommandPhrase(text)
+        Log.d("VoiceBot", "Обработка: $normalized")
 
-        when {
-            lower.contains("ютуб") || lower.contains("youtube") -> openApp("com.google.android.youtube")
-            lower.contains("браузер") || lower.contains("chrome") -> openApp("com.android.chrome")
-            lower.contains("камера") -> openApp("com.android.camera2")
-            lower.contains("настройки") -> context.startActivity(Intent(Settings.ACTION_SETTINGS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
-            lower.contains("звонок") || lower.contains("телефон") -> context.startActivity(Intent(Intent.ACTION_DIAL).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
-            lower.contains("галерея") || lower.contains("фото") -> context.startActivity(Intent(Intent.ACTION_VIEW).apply {
-                type = "image/*"
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
+        val customCommand = UserAppCommandStore.load(context)
+            .sortedByDescending { it.phrase.length }
+            .firstOrNull { normalized.contains(normalizeCommandPhrase(it.phrase)) }
+        if (customCommand != null) {
+            openApp(customCommand.packageName)
+            return
+        }
 
-            lower.contains("громче") || lower.contains("громкость вверх") -> {
-                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
-                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+        val command = VoiceCommandCatalog.allCommands
+            .sortedByDescending { it.phrase.length }
+            .firstOrNull { normalized.contains(it.phrase) }
+
+        when (command?.action) {
+            VoiceAction.YOUTUBE -> openApp("com.google.android.youtube")
+            VoiceAction.BROWSER -> openApp("com.android.chrome", "com.android.browser")
+            VoiceAction.CAMERA -> {
+                if (!openApp("com.android.camera2", "com.google.android.GoogleCamera")) {
+                    launchIntent(Intent(MediaStore.ACTION_IMAGE_CAPTURE))
+                }
             }
-            lower.contains("тише") || lower.contains("громкость вниз") -> {
-                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
-                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
-            }
-
-            lower.contains("домой") -> context.startActivity(Intent(Intent.ACTION_MAIN).apply {
-                addCategory(Intent.CATEGORY_HOME)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
-            lower.contains("назад") -> {
-                // Требует AccessibilityService, здесь заглушка
-                Log.d("VoiceBot", "Назад")
-            }
-            lower.contains("заблокируй") || lower.contains("выключи экран") -> {
-                Log.w("VoiceBot", "Блокировка экрана требует прав администратора устройства")
-            }
-
-            lower.contains("фонарик") && (lower.contains("вкл") || lower.contains("включи")) -> toggleFlashlight(true)
-            lower.contains("фонарик") && (lower.contains("выкл") || lower.contains("выключи")) -> toggleFlashlight(false)
-
-            lower.contains("стоп") || lower.contains("выключи бота") -> {
-                context.stopService(Intent(context, VoiceService::class.java))
+            VoiceAction.SETTINGS -> launchIntent(Intent(Settings.ACTION_SETTINGS))
+            VoiceAction.PHONE -> launchIntent(Intent(Intent.ACTION_DIAL))
+            VoiceAction.GALLERY -> launchIntent(Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" })
+            VoiceAction.VOLUME_UP -> adjustVolume(AudioManager.ADJUST_RAISE)
+            VoiceAction.VOLUME_DOWN -> adjustVolume(AudioManager.ADJUST_LOWER)
+            VoiceAction.HOME -> launchIntent(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME))
+            VoiceAction.BACK -> Log.d("VoiceBot", "Для команды «назад» требуется AccessibilityService")
+            VoiceAction.LOCK -> lockScreen()
+            VoiceAction.FLASHLIGHT_ON -> toggleFlashlight(true)
+            VoiceAction.FLASHLIGHT_OFF -> toggleFlashlight(false)
+            VoiceAction.MAPS -> launchCategory(Intent.CATEGORY_APP_MAPS)
+            VoiceAction.CALENDAR -> launchCategory(Intent.CATEGORY_APP_CALENDAR)
+            VoiceAction.CALCULATOR -> openApp("com.google.android.calculator", "com.android.calculator2")
+            VoiceAction.MUSIC -> launchCategory(Intent.CATEGORY_APP_MUSIC)
+            VoiceAction.MESSAGES -> launchCategory(Intent.CATEGORY_APP_MESSAGING)
+            VoiceAction.CONTACTS -> launchIntent(Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI))
+            VoiceAction.ALARMS -> launchIntent(Intent(AlarmClock.ACTION_SHOW_ALARMS))
+            VoiceAction.STOP -> context.stopService(Intent(context, VoiceService::class.java))
+            null -> {
+                Log.d("VoiceBot", "Команда не найдена: $normalized")
             }
         }
     }
 
-    private fun openApp(packageName: String) {
-        val intent = context.packageManager.getLaunchIntentForPackage(packageName)
-        if (intent != null) {
+    private fun adjustVolume(direction: Int) {
+        repeat(2) {
+            audioManager.adjustStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                direction,
+                AudioManager.FLAG_SHOW_UI
+            )
+        }
+    }
+
+    private fun openApp(vararg packageNames: String): Boolean {
+        val intent = packageNames.firstNotNullOfOrNull {
+            context.packageManager.getLaunchIntentForPackage(it)
+        }
+        return if (intent != null) {
+            launchIntent(intent)
+        } else {
+            Log.d("VoiceBot", "Приложение не найдено: ${packageNames.joinToString()}")
+            false
+        }
+    }
+
+    private fun launchCategory(category: String) {
+        launchIntent(Intent(Intent.ACTION_MAIN).addCategory(category))
+    }
+
+    private fun launchIntent(intent: Intent): Boolean {
+        return try {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
-        } else {
-            Log.d("VoiceBot", "Приложение не найдено: $packageName")
+            true
+        } catch (e: android.content.ActivityNotFoundException) {
+            Log.e("VoiceBot", "Не найдено приложение для команды", e)
+            false
         }
+    }
+
+    private fun lockScreen() {
+        Log.w("VoiceBot", "Блокировка экрана требует прав администратора устройства")
     }
 
     private fun toggleFlashlight(on: Boolean) {
         try {
             val cameraId = cameraManager.cameraIdList.firstOrNull() ?: return
             cameraManager.setTorchMode(cameraId, on)
-            flashlightOn = on
         } catch (e: Exception) {
             Log.e("VoiceBot", "Ошибка фонарика: ${e.message}")
         }

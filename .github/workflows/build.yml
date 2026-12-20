@@ -19,17 +19,12 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-
       - name: Build Debug APK
         run: |
           set +e
           for attempt in 1 2 3; do
             echo "Gradle build attempt $attempt of 3"
-            output=$(gradle assembleDebug --no-daemon 2>&1)
+            output=$(./gradlew assembleDebug --no-daemon 2>&1)
             status=$?
             printf '%s\n' "$output"
             if [ "$status" -eq 0 ]; then
