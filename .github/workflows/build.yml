@@ -25,7 +25,25 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon
+        run: |
+          set +e
+          for attempt in 1 2 3; do
+            echo "Gradle build attempt $attempt of 3"
+            output=$(gradle assembleDebug --no-daemon 2>&1)
+            status=$?
+            printf '%s\n' "$output"
+            if [ "$status" -eq 0 ]; then
+              exit 0
+            fi
+            if ! printf '%s\n' "$output" | grep -Eq '429|Too Many Requests'; then
+              exit "$status"
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit "$status"
+            fi
+            echo "Build failed; retrying in $((attempt * 30)) seconds..."
+            sleep $((attempt * 30))
+          done
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
