@@ -5,7 +5,6 @@ import android.content.Intent
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
-import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 
@@ -52,9 +51,7 @@ class VoiceCommandHandler(private val context: Context) {
                 Log.d("VoiceBot", "Назад")
             }
             lower.contains("заблокируй") || lower.contains("выключи экран") -> {
-                val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-                @Suppress("DEPRECATION")
-                powerManager.goToSleep(1000)
+                Log.w("VoiceBot", "Блокировка экрана требует прав администратора устройства")
             }
 
             lower.contains("фонарик") && (lower.contains("вкл") || lower.contains("включи")) -> toggleFlashlight(true)
